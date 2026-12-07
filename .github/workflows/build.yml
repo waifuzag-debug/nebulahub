@@ -37,81 +37,8 @@ jobs:
           tar -tzf toolchain.tar.gz > toolchain-contents.txt
           echo "Toolchain archive layout:"
           sed -n '1,25p' toolchain-contents.txt
-          grep -E '(^|/)lib/crt1\\.o$|(^|/)bin/linux/create-eboot
-
-      - name: Download official OpenOrbis SDL2 port
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl -fL --retry 3 \
-            -o SDL2.tar.gz \
-            https://github.com/OpenOrbis/SDL-PS4/releases/download/v1.0/SDL2.tar.gz
-          test -s SDL2.tar.gz
-          tar -xzf SDL2.tar.gz -C "$GITHUB_WORKSPACE/OpenOrbisSDK"
-          test -d "$GITHUB_WORKSPACE/OpenOrbisSDK/include/SDL2"
-          test -f "$GITHUB_WORKSPACE/OpenOrbisSDK/lib/libSDL2.a"
-          test -f "$GITHUB_WORKSPACE/OpenOrbisSDK/lib/libSDL2_image.a"
-
-      - name: Generate application images
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p sce_sys
-          convert -size 228x128 gradient:'#0D0D1A-#1A0A30' \
-            -font DejaVu-Sans-Bold -pointsize 18 \
-            -fill '#9B4FFF' -annotate +14+42 'NEBULA HUB' \
-            -fill '#AAAACC' -pointsize 13 \
-            -annotate +14+62 'Avatar & Theme Library' \
-            sce_sys/icon0.png
-          convert -size 1920x1080 gradient:'#07071A-#0A0A20' \
-            -font DejaVu-Sans-Bold -pointsize 96 \
-            -fill '#7B2FFF' -gravity Center -annotate +0-100 'NEBULA HUB' \
-            -font DejaVu-Sans -pointsize 36 \
-            -fill '#6666AA' -gravity Center \
-            -annotate +0+20 'The Ultimate PS4 Customization Library' \
-            sce_sys/pic0.png
-          cp sce_sys/pic0.png sce_sys/bg0.png
-
-      - name: Compile and create PS4 EBOOT
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker run --rm --user root \
-            -w /workspace \
-            -v "${GITHUB_WORKSPACE}:/workspace" \
-            openorbisofficial/toolchain:latest \
-            bash -lc 'set -euo pipefail
-              tar -xzf /workspace/toolchain.tar.gz --strip-components=2 -C "$OO_PS4_TOOLCHAIN"
-              tar -xzf /workspace/SDL2.tar.gz -C "$OO_PS4_TOOLCHAIN"
-              command -v clang++
-              clang++ --version
-              test -x "$OO_PS4_TOOLCHAIN/bin/linux/create-eboot"
-              make clean
-              make'
-
-      - name: Verify build outputs
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -s eboot.elf
-          test -s eboot.oelf
-          test -s eboot.bin
-          file eboot.elf eboot.oelf eboot.bin
-          ls -lh eboot.elf eboot.oelf eboot.bin
-
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: nebulahub-ps4-build
-          if-no-files-found: error
-          path: |
-            eboot.elf
-            eboot.oelf
-            eboot.bin
- toolchain-contents.txt
-          tar -xzf toolchain.tar.gz \
-            --strip-components=2 \
-            -C "$GITHUB_WORKSPACE/OpenOrbisSDK"
+          grep -E 'lib/crt1[.]o|bin/linux/create-eboot' toolchain-contents.txt
+          tar -xzf toolchain.tar.gz --strip-components=2 -C "$GITHUB_WORKSPACE/OpenOrbisSDK"
           echo "OO_PS4_TOOLCHAIN=$GITHUB_WORKSPACE/OpenOrbisSDK" >> "$GITHUB_ENV"
           echo "$GITHUB_WORKSPACE/OpenOrbisSDK/bin/linux" >> "$GITHUB_PATH"
           ls -l "$GITHUB_WORKSPACE/OpenOrbisSDK/lib/crt1.o" "$GITHUB_WORKSPACE/OpenOrbisSDK/bin/linux/create-eboot"
