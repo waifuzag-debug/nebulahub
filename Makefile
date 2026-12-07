@@ -94,11 +94,11 @@ eboot.elf: stubs $(OBJS)
 
 eboot.bin: eboot.elf
 >$(OO)/bin/linux/create-fself \
->    -in eboot.elf \
->    --out eboot.oelf \
->    --eboot eboot.bin \
->    --paid 0x3800000000000011 \
->    --ptype fake
+>    -in=eboot.elf \
+>    --out=eboot.oelf \
+>    --eboot=eboot.bin \
+>    --paid=0x3800000000000011 \
+>    --ptype=fake
 
 clean:
 >rm -rf $(OBJS) eboot.elf eboot.oelf eboot.bin project.gp4 $(STUBS)
