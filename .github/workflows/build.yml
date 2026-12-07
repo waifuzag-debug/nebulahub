@@ -35,7 +35,8 @@ jobs:
           test -s SDL2.tar.gz
           echo "SDL2 archive downloaded:"
           ls -lh SDL2.tar.gz
-          tar -tzf SDL2.tar.gz | head -40
+          tar -tzf SDL2.tar.gz > SDL2-contents.txt
+          sed -n '1,80p' SDL2-contents.txt
 
       - name: Generate application images
         shell: bash
