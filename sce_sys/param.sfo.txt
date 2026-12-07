@@ -1,13 +1,13 @@
 ; NEBULA HUB — param.sfo descriptor
-; Source metadata used by the package workflow.
-; The build generates the binary sce_sys/param.sfo from these values.
+; Mirrors the official OpenOrbis PS4 application sample.
 
-TITLE_ID         = NEBU00001
-TITLE            = NEBULA HUB
-APP_VER          = 01.00
-SYSTEM_VER       = 05050001
-CATEGORY         = gd
-CONTENT_ID       = IV0000-NEBU00001_00-NEBULAHUB0000001
-SDK_VER          = 05050001
-ATTRIBUTE        = 0
-DOWNLOAD_CONTENT = 0
+APP_TYPE           = 1
+APP_VER            = 01.00
+ATTRIBUTE          = 0
+CATEGORY           = gd
+CONTENT_ID         = IV0000-NEBU00001_00-NEBULAHUB0000001
+DOWNLOAD_DATA_SIZE = 0
+SYSTEM_VER         = 0
+TITLE              = NEBULA HUB
+TITLE_ID           = NEBU00001
+VERSION            = 01.00
