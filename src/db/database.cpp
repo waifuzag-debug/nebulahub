@@ -1,323 +1,875 @@
-// NEBULA HUB — Database implementation
-// Uses a minimal hand-rolled JSON parser (no deps beyond libc)
-// for PS4 compatibility — no Boost, no nlohmann on this platform.
 
 #include "database.h"
+
 #include <fstream>
 #include <sstream>
 #include <algorithm>
 #include <cctype>
-#include <cstring>
 #include <ctime>
-#include <orbis/libkernel.h>
+#include <cstdlib>
+#include <cstdint>
 
-// ─────────────────────────────────────────────
-//  Minimal JSON value extraction helpers
-// ─────────────────────────────────────────────
+namespace {
 
-static std::string jsonString(const std::string& src, const std::string& key) {
-    std::string k = "\"" + key + "\":\"";
-    auto pos = src.find(k);
-    if (pos == std::string::npos) return "";
-    pos += k.size();
-    auto end = src.find('"', pos);
-    if (end == std::string::npos) return "";
-    return src.substr(pos, end - pos);
-}
+class JsonParser {
+public:
+    explicit JsonParser(const std::string& input)
+        : input_(input), pos_(0) {}
 
-static uint64_t jsonUint(const std::string& src, const std::string& key) {
-    std::string k = "\"" + key + "\":";
-    auto pos = src.find(k);
-    if (pos == std::string::npos) return 0;
-    pos += k.size();
-    while (pos < src.size() && src[pos] == ' ') ++pos;
-    uint64_t v = 0;
-    while (pos < src.size() && std::isdigit((unsigned char)src[pos]))
-        v = v * 10 + (src[pos++] - '0');
-    return v;
-}
+    bool parseValue(ContentEntry& entry) {
+        skipWhitespace();
 
-static bool jsonBool(const std::string& src, const std::string& key) {
-    std::string k = "\"" + key + "\":";
-    auto pos = src.find(k);
-    if (pos == std::string::npos) return false;
-    pos += k.size();
-    while (pos < src.size() && src[pos] == ' ') ++pos;
-    return src.substr(pos, 4) == "true";
-}
+        if (!consume('{')) return false;
 
-static std::vector<std::string> jsonStringArray(const std::string& src, const std::string& key) {
-    std::vector<std::string> out;
-    std::string k = "\"" + key + "\":[";
-    auto pos = src.find(k);
-    if (pos == std::string::npos) return out;
-    pos += k.size();
-    auto end = src.find(']', pos);
-    if (end == std::string::npos) return out;
-    std::string arr = src.substr(pos, end - pos);
-    size_t p = 0;
-    while ((p = arr.find('"', p)) != std::string::npos) {
-        ++p;
-        auto q = arr.find('"', p);
-        if (q == std::string::npos) break;
-        out.push_back(arr.substr(p, q - p));
-        p = q + 1;
-    }
-    return out;
-}
+        while (true) {
+            skipWhitespace();
 
-// Split a JSON array of objects by their opening brace
-static std::vector<std::string> splitObjects(const std::string& src) {
-    std::vector<std::string> objs;
-    int depth = 0;
-    size_t start = std::string::npos;
-    for (size_t i = 0; i < src.size(); ++i) {
-        if (src[i] == '{') {
-            if (depth == 0) start = i;
-            ++depth;
-        } else if (src[i] == '}') {
-            --depth;
-            if (depth == 0 && start != std::string::npos)
-                objs.push_back(src.substr(start, i - start + 1));
+            if (consume('}')) return true;
+
+            std::string key;
+
+            if (!parseString(key)) return false;
+
+            skipWhitespace();
+
+            if (!consume(':')) return false;
+
+            skipWhitespace();
+
+            if (key == "tags") {
+                if (!parseStringArray(entry.tags)) return false;
+            }
+            else if (key == "id") {
+                if (!parseString(entry.id)) return false;
+            }
+            else if (key == "name") {
+                if (!parseString(entry.name)) return false;
+            }
+            else if (key == "type") {
+                std::string value;
+                if (!parseString(value)) return false;
+                entry.type = value == "theme"
+                    ? ContentType::Theme
+                    : ContentType::Avatar;
+            }
+            else if (key == "category") {
+                if (!parseString(entry.category)) return false;
+            }
+            else if (key == "subcategory") {
+                if (!parseString(entry.subcategory)) return false;
+            }
+            else if (key == "animated") {
+                if (!parseBool(entry.animated)) return false;
+            }
+            else if (key == "preview_url") {
+                if (!parseString(entry.previewUrl)) return false;
+            }
+            else if (key == "download_url") {
+                if (!parseString(entry.downloadUrl)) return false;
+            }
+            else if (key == "pkg_stub_url") {
+                if (!parseString(entry.pkgStubUrl)) return false;
+            }
+            else if (key == "pkg_payload_url") {
+                if (!parseString(entry.pkgPayloadUrl)) return false;
+            }
+            else if (key == "file_size") {
+                if (!parseUint(entry.fileSize)) return false;
+            }
+            else if (key == "stub_size") {
+                if (!parseUint(entry.stubSize)) return false;
+            }
+            else if (key == "payload_size") {
+                if (!parseUint(entry.payloadSize)) return false;
+            }
+            else if (key == "file_format") {
+                if (!parseString(entry.fileFormat)) return false;
+            }
+            else if (key == "source") {
+                if (!parseString(entry.source)) return false;
+            }
+            else if (key == "install_method") {
+                if (!parseString(entry.installMethod)) return false;
+            }
+            else if (key == "favorite") {
+                if (!parseBool(entry.favorite)) return false;
+            }
+            else if (key == "install_state") {
+                uint64_t value = 0;
+                if (!parseUint(value)) return false;
+
+                if (value <= static_cast<uint64_t>(InstallState::Error)) {
+                    entry.installState = static_cast<InstallState>(value);
+                }
+            }
+            else if (key == "local_path") {
+                if (!parseString(entry.localPath)) return false;
+            }
+            else if (key == "local_stub_path") {
+                if (!parseString(entry.localStubPath)) return false;
+            }
+            else if (key == "local_payload_path") {
+                if (!parseString(entry.localPayloadPath)) return false;
+            }
+            else {
+                if (!skipValue()) return false;
+            }
+
+            skipWhitespace();
+
+            if (consume('}')) return true;
+
+            if (!consume(',')) return false;
         }
     }
-    return objs;
+
+    bool parseRoot(
+        std::unordered_map<std::string, ContentEntry>& entries,
+        uint64_t& timestamp
+    ) {
+        skipWhitespace();
+
+        if (!consume('{')) return false;
+
+        while (true) {
+            skipWhitespace();
+
+            if (consume('}')) return true;
+
+            std::string key;
+
+            if (!parseString(key)) return false;
+
+            skipWhitespace();
+
+            if (!consume(':')) return false;
+
+            skipWhitespace();
+
+            if (key == "timestamp") {
+                if (!parseUint(timestamp)) return false;
+            }
+            else if (key == "entries") {
+                if (!parseEntries(entries)) return false;
+            }
+            else {
+                if (!skipValue()) return false;
+            }
+
+            skipWhitespace();
+
+            if (consume('}')) return true;
+
+            if (!consume(',')) return false;
+        }
+    }
+
+private:
+    const std::string& input_;
+    size_t pos_;
+
+    void skipWhitespace() {
+        while (pos_ < input_.size() &&
+               std::isspace(static_cast<unsigned char>(input_[pos_]))) {
+            ++pos_;
+        }
+    }
+
+    bool consume(char c) {
+        if (pos_ >= input_.size() || input_[pos_] != c) {
+            return false;
+        }
+
+        ++pos_;
+        return true;
+    }
+
+    bool parseString(std::string& output) {
+        if (!consume('"')) return false;
+
+        output.clear();
+
+        while (pos_ < input_.size()) {
+            char c = input_[pos_++];
+
+            if (c == '"') return true;
+
+            if (c == '\\') {
+                if (pos_ >= input_.size()) return false;
+
+                char escaped = input_[pos_++];
+
+                switch (escaped) {
+                    case '"': output += '"'; break;
+                    case '\\': output += '\\'; break;
+                    case '/': output += '/'; break;
+                    case 'b': output += '\b'; break;
+                    case 'f': output += '\f'; break;
+                    case 'n': output += '\n'; break;
+                    case 'r': output += '\r'; break;
+                    case 't': output += '\t'; break;
+
+                    case 'u': {
+                        if (pos_ + 4 > input_.size()) return false;
+
+                        unsigned int code = 0;
+
+                        for (int i = 0; i < 4; ++i) {
+                            char h = input_[pos_++];
+
+                            code <<= 4;
+
+                            if (h >= '0' && h <= '9') code |= h - '0';
+                            else if (h >= 'a' && h <= 'f') code |= h - 'a' + 10;
+                            else if (h >= 'A' && h <= 'F') code |= h - 'A' + 10;
+                            else return false;
+                        }
+
+                        if (code <= 0x7F) {
+                            output += static_cast<char>(code);
+                        }
+                        else if (code <= 0x7FF) {
+                            output += static_cast<char>(0xC0 | (code >> 6));
+                            output += static_cast<char>(0x80 | (code & 0x3F));
+                        }
+                        else {
+                            output += static_cast<char>(0xE0 | (code >> 12));
+                            output += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+                            output += static_cast<char>(0x80 | (code & 0x3F));
+                        }
+
+                        break;
+                    }
+
+                    default:
+                        return false;
+                }
+            }
+            else {
+                output += c;
+            }
+        }
+
+        return false;
+    }
+
+    bool parseBool(bool& value) {
+        if (input_.compare(pos_, 4, "true") == 0) {
+            pos_ += 4;
+            value = true;
+            return true;
+        }
+
+        if (input_.compare(pos_, 5, "false") == 0) {
+            pos_ += 5;
+            value = false;
+            return true;
+        }
+
+        return false;
+    }
+
+    bool parseUint(uint64_t& value) {
+        value = 0;
+
+        size_t start = pos_;
+
+        while (pos_ < input_.size() &&
+               std::isdigit(static_cast<unsigned char>(input_[pos_]))) {
+            unsigned int digit = input_[pos_] - '0';
+
+            if (value > (UINT64_MAX - digit) / 10) return false;
+
+            value = value * 10 + digit;
+            ++pos_;
+        }
+
+        return pos_ > start;
+    }
+
+    bool parseStringArray(std::vector<std::string>& output) {
+        if (!consume('[')) return false;
+
+        skipWhitespace();
+
+        if (consume(']')) return true;
+
+        while (true) {
+            skipWhitespace();
+
+            std::string value;
+
+            if (!parseString(value)) return false;
+
+            output.push_back(value);
+
+            skipWhitespace();
+
+            if (consume(']')) return true;
+
+            if (!consume(',')) return false;
+        }
+    }
+
+    bool skipValue() {
+        skipWhitespace();
+
+        if (pos_ >= input_.size()) return false;
+
+        if (input_[pos_] == '"') {
+            std::string ignored;
+            return parseString(ignored);
+        }
+
+        if (input_[pos_] == '{') {
+            ++pos_;
+
+            while (true) {
+                skipWhitespace();
+
+                if (consume('}')) return true;
+
+                std::string key;
+
+                if (!parseString(key)) return false;
+
+                skipWhitespace();
+
+                if (!consume(':')) return false;
+
+                if (!skipValue()) return false;
+
+                skipWhitespace();
+
+                if (consume('}')) return true;
+
+                if (!consume(',')) return false;
+            }
+        }
+
+        if (input_[pos_] == '[') {
+            ++pos_;
+
+            while (true) {
+                skipWhitespace();
+
+                if (consume(']')) return true;
+
+                if (!skipValue()) return false;
+
+                skipWhitespace();
+
+                if (consume(']')) return true;
+
+                if (!consume(',')) return false;
+            }
+        }
+
+        if (input_.compare(pos_, 4, "true") == 0) {
+            pos_ += 4;
+            return true;
+        }
+
+        if (input_.compare(pos_, 5, "false") == 0) {
+            pos_ += 5;
+            return true;
+        }
+
+        if (input_.compare(pos_, 4, "null") == 0) {
+            pos_ += 4;
+            return true;
+        }
+
+        while (pos_ < input_.size() &&
+               (std::isdigit(static_cast<unsigned char>(input_[pos_])) ||
+                input_[pos_] == '-' || input_[pos_] == '.' ||
+                input_[pos_] == 'e' || input_[pos_] == 'E' ||
+                input_[pos_] == '+')) {
+            ++pos_;
+        }
+
+        return true;
+    }
+
+    bool parseEntries(
+        std::unordered_map<std::string, ContentEntry>& entries
+    ) {
+        if (!consume('[')) return false;
+
+        skipWhitespace();
+
+        if (consume(']')) return true;
+
+        while (true) {
+            ContentEntry entry;
+
+            if (!parseValue(entry)) return false;
+
+            if (!entry.id.empty()) {
+                entries[entry.id] = entry;
+            }
+
+            skipWhitespace();
+
+            if (consume(']')) return true;
+
+            if (!consume(',')) return false;
+        }
+    }
+};
+
+std::string escapeJson(const std::string& value) {
+    std::string output;
+
+    for (unsigned char c : value) {
+        switch (c) {
+            case '"': output += "\\\""; break;
+            case '\\': output += "\\\\"; break;
+            case '\b': output += "\\b"; break;
+            case '\f': output += "\\f"; break;
+            case '\n': output += "\\n"; break;
+            case '\r': output += "\\r"; break;
+            case '\t': output += "\\t"; break;
+
+            default:
+                if (c < 0x20) {
+                    const char hex[] = "0123456789abcdef";
+
+                    output += "\\u00";
+                    output += hex[(c >> 4) & 0x0F];
+                    output += hex[c & 0x0F];
+                }
+                else {
+                    output += static_cast<char>(c);
+                }
+        }
+    }
+
+    return output;
 }
 
-// ─────────────────────────────────────────────
-//  Database impl
-// ─────────────────────────────────────────────
+void writeString(
+    std::ostringstream& output,
+    const std::string& key,
+    const std::string& value
+) {
+    output << "\"" << key << "\":\""
+           << escapeJson(value) << "\"";
+}
+
+} // namespace
 
 Database::Database() {}
 
 void Database::load(const std::string& path) {
     dbPath_ = path;
-    std::ifstream f(path);
-    if (!f) return;
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    parseJson(ss.str());
+
+    std::ifstream file(path.c_str());
+
+    if (!file) return;
+
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+
+    std::unordered_map<std::string, ContentEntry> loaded;
+    uint64_t timestamp = 0;
+
+    JsonParser parser(buffer.str());
+
+    if (!parser.parseRoot(loaded, timestamp)) {
+        return;
+    }
+
+    entries_.swap(loaded);
+    manifestTimestamp_ = timestamp;
 }
 
 void Database::save(const std::string& path) {
-    std::ofstream f(path);
-    if (f) f << serializeJson();
+    dbPath_ = path;
+
+    std::ofstream file(path.c_str());
+
+    if (!file) return;
+
+    file << serializeJson();
 }
 
 void Database::importManifest(const std::string& jsonText) {
-    // Merge new entries, preserve local install state + favorites
-    std::unordered_map<std::string, ContentEntry> existing = entries_;
-    parseJson(jsonText);
-    for (auto& [id, e] : entries_) {
-        if (existing.count(id)) {
-            e.installState  = existing[id].installState;
-            e.favorite      = existing[id].favorite;
-            e.localPath     = existing[id].localPath;
+    std::unordered_map<std::string, ContentEntry> imported;
+    uint64_t timestamp = 0;
+
+    JsonParser parser(jsonText);
+
+    if (!parser.parseRoot(imported, timestamp)) {
+        return;
+    }
+
+    for (auto& item : imported) {
+        auto old = entries_.find(item.first);
+
+        if (old != entries_.end()) {
+            ContentEntry& current = item.second;
+            const ContentEntry& previous = old->second;
+
+            current.installState = previous.installState;
+            current.favorite = previous.favorite;
+
+            current.localPath = previous.localPath;
+            current.localStubPath = previous.localStubPath;
+            current.localPayloadPath = previous.localPayloadPath;
         }
     }
-    manifestTimestamp_ = (uint64_t)time(nullptr);
-    save(dbPath_);
+
+    entries_.swap(imported);
+
+    manifestTimestamp_ = static_cast<uint64_t>(time(nullptr));
+
+    if (!dbPath_.empty()) {
+        save(dbPath_);
+    }
 }
 
 bool Database::isStale() const {
     if (manifestTimestamp_ == 0) return true;
-    uint64_t now = (uint64_t)time(nullptr);
-    return (now - manifestTimestamp_) > 86400; // 24 h
-}
 
-void Database::parseJson(const std::string& json) {
-    // Find "entries" array
-    auto pos = json.find("\"entries\":[");
-    if (pos == std::string::npos) return;
-    pos += 11;
-    auto end = json.rfind(']');
-    if (end == std::string::npos) return;
-    std::string arr = json.substr(pos, end - pos);
-    auto objs = splitObjects(arr);
-    for (auto& obj : objs) {
-        ContentEntry e;
-        e.id            = jsonString(obj, "id");
-        if (e.id.empty()) continue;
-        e.name          = jsonString(obj, "name");
-        std::string t   = jsonString(obj, "type");
-        e.type          = (t == "theme") ? ContentType::Theme : ContentType::Avatar;
-        e.category      = jsonString(obj, "category");
-        e.subcategory   = jsonString(obj, "subcategory");
-        e.animated      = jsonBool(obj, "animated");
-        e.previewUrl    = jsonString(obj, "preview_url");
-        e.downloadUrl   = jsonString(obj, "download_url");
-        e.pkgStubUrl    = jsonString(obj, "pkg_stub_url");
-        e.pkgPayloadUrl = jsonString(obj, "pkg_payload_url");
-        e.fileSize      = jsonUint(obj, "file_size");
-        e.stubSize      = jsonUint(obj, "stub_size");
-        e.payloadSize   = jsonUint(obj, "payload_size");
-        e.fileFormat    = jsonString(obj, "file_format");
-        e.source        = jsonString(obj, "source");
-        e.installMethod = jsonString(obj, "install_method");
-        e.tags          = jsonStringArray(obj, "tags");
-        entries_[e.id]  = e;
-    }
+    uint64_t now = static_cast<uint64_t>(time(nullptr));
+
+    if (now < manifestTimestamp_) return true;
+
+    return (now - manifestTimestamp_) > 86400;
 }
 
 std::string Database::serializeJson() const {
-    // Write compact JSON for persistence
-    std::ostringstream o;
-    o << "{\"timestamp\":" << manifestTimestamp_ << ",\"entries\":[\n";
+    std::ostringstream output;
+
+    output << "{\"timestamp\":" << manifestTimestamp_
+           << ",\"entries\":[";
+
     bool first = true;
-    for (auto& [id, e] : entries_) {
-        if (!first) o << ",\n";
+
+    for (const auto& item : entries_) {
+        const ContentEntry& e = item.second;
+
+        if (!first) output << ",";
+
         first = false;
-        o << "{\"id\":\"" << e.id << "\","
-          << "\"name\":\"" << e.name << "\","
-          << "\"type\":\"" << (e.type==ContentType::Theme?"theme":"avatar") << "\","
-          << "\"category\":\"" << e.category << "\","
-          << "\"subcategory\":\"" << e.subcategory << "\","
-          << "\"animated\":" << (e.animated?"true":"false") << ","
-          << "\"preview_url\":\"" << e.previewUrl << "\","
-          << "\"download_url\":\"" << e.downloadUrl << "\","
-          << "\"pkg_stub_url\":\"" << e.pkgStubUrl << "\","
-          << "\"pkg_payload_url\":\"" << e.pkgPayloadUrl << "\","
-          << "\"file_size\":" << e.fileSize << ","
-          << "\"stub_size\":" << e.stubSize << ","
-          << "\"payload_size\":" << e.payloadSize << ","
-          << "\"file_format\":\"" << e.fileFormat << "\","
-          << "\"source\":\"" << e.source << "\","
-          << "\"install_method\":\"" << e.installMethod << "\","
-          << "\"install_state\":" << (int)e.installState << ","
-          << "\"favorite\":" << (e.favorite?"true":"false") << ","
-          << "\"local_path\":\"" << e.localPath << "\","
-          << "\"tags\":[";
+
+        output << "{";
+
+        writeString(output, "id", e.id);
+        output << ",";
+
+        writeString(output, "name", e.name);
+        output << ",";
+
+        writeString(
+            output,
+            "type",
+            e.type == ContentType::Theme ? "theme" : "avatar"
+        );
+
+        output << ",";
+
+        writeString(output, "category", e.category);
+        output << ",";
+
+        writeString(output, "subcategory", e.subcategory);
+
+        output << ",\"animated\":"
+               << (e.animated ? "true" : "false");
+
+        output << ",";
+
+        writeString(output, "preview_url", e.previewUrl);
+        output << ",";
+
+        writeString(output, "download_url", e.downloadUrl);
+        output << ",";
+
+        writeString(output, "pkg_stub_url", e.pkgStubUrl);
+        output << ",";
+
+        writeString(output, "pkg_payload_url", e.pkgPayloadUrl);
+
+        output << ",\"file_size\":" << e.fileSize;
+        output << ",\"stub_size\":" << e.stubSize;
+        output << ",\"payload_size\":" << e.payloadSize;
+
+        output << ",";
+
+        writeString(output, "file_format", e.fileFormat);
+        output << ",";
+
+        writeString(output, "source", e.source);
+        output << ",";
+
+        writeString(output, "install_method", e.installMethod);
+
+        output << ",\"install_state\":"
+               << static_cast<int>(e.installState);
+
+        output << ",\"favorite\":"
+               << (e.favorite ? "true" : "false");
+
+        output << ",";
+
+        writeString(output, "local_path", e.localPath);
+        output << ",";
+
+        writeString(output, "local_stub_path", e.localStubPath);
+        output << ",";
+
+        writeString(output, "local_payload_path", e.localPayloadPath);
+
+        output << ",\"tags\":[";
+
         for (size_t i = 0; i < e.tags.size(); ++i) {
-            if (i) o << ",";
-            o << "\"" << e.tags[i] << "\"";
+            if (i) output << ",";
+
+            output << "\""
+                   << escapeJson(e.tags[i])
+                   << "\"";
         }
-        o << "]}";
+
+        output << "]}";
     }
-    o << "\n]}";
-    return o.str();
+
+    output << "]}";
+
+    return output.str();
 }
 
-// ─── Helpers ───
+std::string Database::lower(const std::string& value) {
+    std::string output = value;
 
-std::string Database::lower(const std::string& s) {
-    std::string out = s;
-    for (char& c : out) c = (char)std::tolower((unsigned char)c);
-    return out;
+    for (char& c : output) {
+        c = static_cast<char>(
+            std::tolower(static_cast<unsigned char>(c))
+        );
+    }
+
+    return output;
 }
 
-bool Database::contains(const std::string& haystack, const std::string& needle) {
+bool Database::contains(
+    const std::string& haystack,
+    const std::string& needle
+) {
+    if (needle.empty()) return true;
+
     return lower(haystack).find(lower(needle)) != std::string::npos;
 }
 
-// ─── Queries ───
-
 std::vector<ContentEntry*> Database::all() {
-    std::vector<ContentEntry*> out;
-    for (auto& [id, e] : entries_) out.push_back(&e);
-    return out;
+    std::vector<ContentEntry*> output;
+
+    for (auto& item : entries_) {
+        output.push_back(&item.second);
+    }
+
+    return output;
 }
 
-std::vector<ContentEntry*> Database::byType(ContentType t) {
-    std::vector<ContentEntry*> out;
-    for (auto& [id, e] : entries_)
-        if (e.type == t) out.push_back(&e);
-    return out;
+std::vector<ContentEntry*> Database::byType(ContentType type) {
+    std::vector<ContentEntry*> output;
+
+    for (auto& item : entries_) {
+        if (item.second.type == type) {
+            output.push_back(&item.second);
+        }
+    }
+
+    return output;
 }
 
-std::vector<ContentEntry*> Database::byCategory(ContentType t, const std::string& cat) {
-    std::vector<ContentEntry*> out;
-    for (auto& [id, e] : entries_)
-        if (e.type == t && lower(e.category) == lower(cat)) out.push_back(&e);
-    return out;
+std::vector<ContentEntry*> Database::byCategory(
+    ContentType type,
+    const std::string& category
+) {
+    std::vector<ContentEntry*> output;
+
+    for (auto& item : entries_) {
+        const ContentEntry& entry = item.second;
+
+        if (entry.type == type &&
+            lower(entry.category) == lower(category)) {
+            output.push_back(&item.second);
+        }
+    }
+
+    return output;
 }
 
 std::vector<ContentEntry*> Database::favorites() {
-    std::vector<ContentEntry*> out;
-    for (auto& [id, e] : entries_)
-        if (e.favorite) out.push_back(&e);
-    return out;
+    std::vector<ContentEntry*> output;
+
+    for (auto& item : entries_) {
+        if (item.second.favorite) {
+            output.push_back(&item.second);
+        }
+    }
+
+    return output;
 }
 
 std::vector<ContentEntry*> Database::installed() {
-    std::vector<ContentEntry*> out;
-    for (auto& [id, e] : entries_)
-        if (e.installState == InstallState::Done) out.push_back(&e);
-    return out;
+    std::vector<ContentEntry*> output;
+
+    for (auto& item : entries_) {
+        if (item.second.installState == InstallState::Done) {
+            output.push_back(&item.second);
+        }
+    }
+
+    return output;
 }
 
-std::vector<ContentEntry*> Database::search(const std::string& query,
-                                              ContentType filter,
-                                              bool animatedOnly) {
-    std::vector<ContentEntry*> out;
-    for (auto& [id, e] : entries_) {
-        if (e.type != filter && filter != (ContentType)255) {
-            // ContentType 255 = "all" (cast hack)
+std::vector<ContentEntry*> Database::search(
+    const std::string& query,
+    ContentType filter,
+    bool animatedOnly
+) {
+    std::vector<ContentEntry*> output;
+
+    const bool allTypes = static_cast<int>(filter) == 255;
+
+    for (auto& item : entries_) {
+        ContentEntry& entry = item.second;
+
+        if (!allTypes && entry.type != filter) {
+            continue;
         }
-        if (animatedOnly && !e.animated) continue;
-        bool match = contains(e.name, query)
-                  || contains(e.category, query)
-                  || contains(e.subcategory, query);
+
+        if (animatedOnly && !entry.animated) {
+            continue;
+        }
+
+        bool match =
+            contains(entry.name, query) ||
+            contains(entry.category, query) ||
+            contains(entry.subcategory, query);
+
         if (!match) {
-            for (auto& tag : e.tags)
-                if (contains(tag, query)) { match = true; break; }
+            for (const std::string& tag : entry.tags) {
+                if (contains(tag, query)) {
+                    match = true;
+                    break;
+                }
+            }
         }
-        if (match) out.push_back(&e);
+
+        if (match) {
+            output.push_back(&entry);
+        }
     }
-    // Sort by name
-    std::sort(out.begin(), out.end(), [](ContentEntry* a, ContentEntry* b){
-        return a->name < b->name;
-    });
-    return out;
+
+    std::sort(
+        output.begin(),
+        output.end(),
+        [](const ContentEntry* a, const ContentEntry* b) {
+            return a->name < b->name;
+        }
+    );
+
+    return output;
 }
 
 ContentEntry* Database::byId(const std::string& id) {
     auto it = entries_.find(id);
-    return it != entries_.end() ? &it->second : nullptr;
+
+    return it != entries_.end()
+        ? &it->second
+        : nullptr;
 }
 
 void Database::toggleFavorite(const std::string& id) {
-    auto* e = byId(id);
-    if (e) e->favorite = !e->favorite;
+    ContentEntry* entry = byId(id);
+
+    if (entry) {
+        entry->favorite = !entry->favorite;
+    }
 }
 
-void Database::setInstallState(const std::string& id, InstallState s,
-                                const std::string& localPath) {
-    auto* e = byId(id);
-    if (!e) return;
-    e->installState = s;
-    if (!localPath.empty()) e->localPath = localPath;
+void Database::setInstallState(
+    const std::string& id,
+    InstallState state,
+    const std::string& localPath
+) {
+    ContentEntry* entry = byId(id);
+
+    if (!entry) return;
+
+    entry->installState = state;
+
+    if (!localPath.empty()) {
+        entry->localPath = localPath;
+    }
 }
 
 size_t Database::totalAvatars() const {
-    size_t n = 0;
-    for (auto& [id, e] : entries_) if (e.type == ContentType::Avatar) ++n;
-    return n;
+    size_t count = 0;
+
+    for (const auto& item : entries_) {
+        if (item.second.type == ContentType::Avatar) {
+            ++count;
+        }
+    }
+
+    return count;
 }
 
 size_t Database::totalThemes() const {
-    size_t n = 0;
-    for (auto& [id, e] : entries_) if (e.type == ContentType::Theme) ++n;
-    return n;
+    size_t count = 0;
+
+    for (const auto& item : entries_) {
+        if (item.second.type == ContentType::Theme) {
+            ++count;
+        }
+    }
+
+    return count;
 }
 
 std::vector<std::string> Database::avatarCategories() {
-    std::vector<std::string> cats;
-    for (auto& [id, e] : entries_) {
-        if (e.type != ContentType::Avatar) continue;
-        if (std::find(cats.begin(), cats.end(), e.category) == cats.end())
-            cats.push_back(e.category);
+    std::vector<std::string> categories;
+
+    for (const auto& item : entries_) {
+        const ContentEntry& entry = item.second;
+
+        if (entry.type != ContentType::Avatar) continue;
+
+        if (std::find(
+            categories.begin(),
+            categories.end(),
+            entry.category
+        ) == categories.end()) {
+            categories.push_back(entry.category);
+        }
     }
-    std::sort(cats.begin(), cats.end());
-    return cats;
+
+    std::sort(categories.begin(), categories.end());
+
+    return categories;
 }
 
 std::vector<std::string> Database::themeCategories() {
-    std::vector<std::string> cats;
-    for (auto& [id, e] : entries_) {
-        if (e.type != ContentType::Theme) continue;
-        if (std::find(cats.begin(), cats.end(), e.category) == cats.end())
-            cats.push_back(e.category);
+    std::vector<std::string> categories;
+
+    for (const auto& item : entries_) {
+        const ContentEntry& entry = item.second;
+
+        if (entry.type != ContentType::Theme) continue;
+
+        if (std::find(
+            categories.begin(),
+            categories.end(),
+            entry.category
+        ) == categories.end()) {
+            categories.push_back(entry.category);
+        }
     }
-    std::sort(cats.begin(), cats.end());
-    return cats;
+
+    std::sort(categories.begin(), categories.end());
+
+    return categories;
 }
