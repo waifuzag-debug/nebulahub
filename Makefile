@@ -1,25 +1,25 @@
 # ─────────────────────────────────────────────────────────────
-#  NEBULA HUB — Makefile
-#  Uses '>' instead of TAB for recipe lines (.RECIPEPREFIX below) —
-#  tabs get silently mangled by mobile clipboards/keyboards, '>' never does.
+#  NEBULA HUB — OpenOrbis PS4 Makefile
+#  Link with ld.lld directly, following the official OpenOrbis
+#  SDL2 sample. The Clang FreeBSD driver injects a host PT_INTERP
+#  and FreeBSD startup objects, which are not valid for PS4.
 # ─────────────────────────────────────────────────────────────
 .RECIPEPREFIX := >
 
 TARGET      := x86_64-pc-freebsd12-elf
 OO          := $(OO_PS4_TOOLCHAIN)
-STUBS       := stubs
 
 CXX         := clang++
-LD          := clang++
+LD          := ld.lld
 
 CXXFLAGS := \
     -Iinclude \
     --target=$(TARGET) \
     -fPIC \
+    -funwind-tables \
     -fno-exceptions \
-    -fno-asynchronous-unwind-tables \
-    -fno-unwind-tables \
     -fno-rtti \
+    -fuse-init-array \
     -std=c++17 \
     -O2 \
     -D__ORBIS__ \
@@ -29,22 +29,13 @@ CXXFLAGS := \
     -isysroot $(OO) \
     -isystem $(OO)/include/c++/v1 \
     -isystem $(OO)/include \
-    -Isrc \
-    -rtlib=compiler-rt \
-    --unwindlib=libunwind
+    -Isrc
 
 LDFLAGS := \
-    --target=$(TARGET) \
-    -fuse-ld=lld \
-    -isysroot $(OO) \
-    -B$(STUBS) \
-    -L$(STUBS) \
-    --unwindlib=libunwind \
-    -Wl,--eh-frame-hdr \
-    -Wl,-pie \
-    -Wl,-z,max-page-size=0x4000 \
-    -Wl,-z,relro \
-    -Wl,--script=$(OO)/link.x \
+    -m elf_x86_64 \
+    -pie \
+    --script $(OO)/link.x \
+    --eh-frame-hdr \
     -L$(OO)/lib
 
 LIBS := \
@@ -71,26 +62,16 @@ SRCS := \
 
 OBJS := $(SRCS:.cpp=.o)
 
-.PHONY: all clean stubs
+.PHONY: all clean
 
 all: eboot.bin
->@echo "eboot.bin built — GP4/PKG step handled separately until the real tool syntax is confirmed."
-
-stubs:
->mkdir -p $(STUBS)
->cp $(OO)/lib/crt1.o $(STUBS)/crt1.o
->cp $(OO)/lib/crti.o $(STUBS)/crti.o
->cp $(OO)/lib/crtn.o $(STUBS)/crtn.o
->echo "" | $(CXX) --target=$(TARGET) -isysroot $(OO) -x c++ -c -o $(STUBS)/crtbegin.o -
->echo "" | $(CXX) --target=$(TARGET) -isysroot $(OO) -x c++ -c -o $(STUBS)/crtend.o -
->ar rc $(STUBS)/libgcc.a
->ar rc $(STUBS)/libgcc_s.a
+>@echo "NEBULA HUB PS4 EBOOT build completed."
 
 %.o: %.cpp
 >$(CXX) $(CXXFLAGS) -c $< -o $@
 
-eboot.elf: stubs $(OBJS)
->$(LD) $(LDFLAGS) $(OBJS) $(LIBS) -o $@
+eboot.elf: $(OBJS)
+>$(LD) $(LDFLAGS) $(OBJS) $(LIBS) $(OO)/lib/crt1.o -o $@
 
 eboot.bin: eboot.elf
 >$(OO)/bin/linux/create-fself \
@@ -101,4 +82,4 @@ eboot.bin: eboot.elf
 >    --ptype=fake
 
 clean:
->rm -rf $(OBJS) eboot.elf eboot.oelf eboot.bin project.gp4 $(STUBS)
+>rm -rf $(OBJS) eboot.elf eboot.oelf eboot.bin
