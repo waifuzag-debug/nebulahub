@@ -1,42 +1,44 @@
-name: Build NEBULA HUB PKG
+name: Build NEBULA HUB
 
 on:
   push:
-    branches: [ main ]
+    branches:
+      - main
+      - "fix/**"
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Compile for PS4 (OpenOrbis)
     runs-on: ubuntu-22.04
 
     steps:
-
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # ── Host-side deps (not needed inside the PS4 docker image) ──────────
-      - name: Install host dependencies
+      - name: Install host tools for generated assets
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y curl unzip imagemagick dotnet-sdk-8.0 fonts-dejavu
+          sudo apt-get update
+          sudo apt-get install -y curl imagemagick fonts-dejavu-core
 
-      # ── Fonts (host side) ─────────────────────────────────────────────────
-      - name: Get fonts
+      - name: Prepare fonts
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p assets/fonts
-          curl -sfL -o assets/fonts/NotoSans-Regular.ttf \
-            "https://github.com/google/fonts/raw/main/ofl/notosans/NotoSans-Regular.ttf" || true
-          curl -sfL -o assets/fonts/NotoSans-Bold.ttf \
-            "https://github.com/google/fonts/raw/main/ofl/notosans/NotoSans-Bold.ttf" || true
-          [ ! -s assets/fonts/NotoSans-Regular.ttf ] && \
-            cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf assets/fonts/NotoSans-Regular.ttf || true
-          [ ! -s assets/fonts/NotoSans-Bold.ttf ] && \
-            cp /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf assets/fonts/NotoSans-Bold.ttf || true
-          ls -lh assets/fonts/
+          curl -fL --retry 3 \
+            -o assets/fonts/NotoSans-Regular.ttf \
+            "https://github.com/google/fonts/raw/main/ofl/notosans/NotoSans%5Bwght%5D.ttf"
+          cp /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf assets/fonts/NotoSans-Bold.ttf
 
-      # ── Icons (host side) ─────────────────────────────────────────────────
-      - name: Generate app icons
+      - name: Generate application images
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p sce_sys
           convert -size 228x128 gradient:'#0D0D1A-#1A0A30' \
             -font DejaVu-Sans-Bold -pointsize 18 \
@@ -52,40 +54,27 @@ jobs:
             -annotate +0+20 'The Ultimate PS4 Customization Library' \
             sce_sys/pic0.png
           cp sce_sys/pic0.png sce_sys/bg0.png
-          ls -lh sce_sys/
 
-      # ── Compile + link + FSELF + GP4 — ALL inside the official Docker image ──
-      - name: Build ELF / FSELF / GP4 (OpenOrbis Docker toolchain)
-        run: |
-          docker pull openorbisofficial/toolchain:latest
-
-          # Make the whole workspace writable so the container (running as
-          # a different internal user) can create .o files, eboot.elf, etc.
-          chmod -R 777 "$(pwd)"
-
-          docker run --rm \
-            -w /workspace \
-            -v "$(pwd)":/workspace \
-            openorbisofficial/toolchain:latest \
-              openorbisofficial/toolchain:latest \
-  bash -c "apt-get update -qq && apt-get install -y -qq python3 2>&1 | tail -5; make eboot.elf; echo '--- make_fself.py --help ---'; python3 /lib/OpenOrbisSDK/scripts/make_fself.py --help 2>&1; echo '--- trying it on our real eboot.elf ---'; python3 /lib/OpenOrbisSDK/scripts/make_fself.py eboot.elf eboot.bin 2>&1; ls -la eboot.bin 2>&1"bash -c "make all"
-
-          echo "=== Build artifacts ==="
-          ls -lh eboot.elf eboot.bin 2>&1 || true
-
-      # NOTE: param.sfo and final PKG assembly are intentionally NOT attempted
-      # this round. We now have a real toolchain-provided PkgTool.Core binary
-      # (bin/linux/PkgTool.Core, no dotnet needed) and a real template.gp4 —
-      # but haven't seen either one's actual required syntax/fields yet. The
-      # step above prints both so the next commit can use them with certainty
-      # instead of guessing subcommand names again.
-
-      - name: Create GitHub Release on tag
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+      - name: Build with OpenOrbis toolchain
+        uses: OpenOrbis/toolchain-action@main
         with:
-          files: nebulahub.pkg
-          name: "NEBULA HUB ${{ github.ref_name }}"
-          body: |
-            PS4 homebrew — avatar & theme library.
-            Requires GoldHEN. Install via Package Installer.
+          version: latest
+          command: make clean && make
+
+      - name: Verify build outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s eboot.elf
+          test -s eboot.bin
+          file eboot.elf eboot.bin
+          ls -lh eboot.elf eboot.bin
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nebulahub-ps4-build
+          if-no-files-found: error
+          path: |
+            eboot.elf
+            eboot.bin
