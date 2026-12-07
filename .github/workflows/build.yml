@@ -71,8 +71,10 @@ jobs:
               echo "OpenOrbis SDK: $OO_PS4_TOOLCHAIN"
               test -d "$OO_PS4_TOOLCHAIN/include/SDL2"
               test -f "$OO_PS4_TOOLCHAIN/lib/libSDL2.a"
+              command -v clang++
+              clang++ --version
               make clean
-              make CXX=clang++-12 LD=clang++-12'
+              make'
 
       - name: Verify build outputs
         shell: bash
