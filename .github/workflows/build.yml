@@ -25,15 +25,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y curl imagemagick fonts-dejavu-core
 
-      - name: Prepare fonts
+      - name: Download official OpenOrbis SDL2 port
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p assets/fonts
           curl -fL --retry 3 \
-            -o assets/fonts/NotoSans-Regular.ttf \
-            "https://github.com/google/fonts/raw/main/ofl/notosans/NotoSans%5Bwght%5D.ttf"
-          cp /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf assets/fonts/NotoSans-Bold.ttf
+            -o SDL2.tar.gz \
+            https://github.com/OpenOrbis/SDL-PS4/releases/download/v1.0/SDL2.tar.gz
+          test -s SDL2.tar.gz
+          echo "SDL2 archive downloaded:"
+          ls -lh SDL2.tar.gz
+          tar -tzf SDL2.tar.gz | head -40
 
       - name: Generate application images
         shell: bash
@@ -55,15 +57,21 @@ jobs:
             sce_sys/pic0.png
           cp sce_sys/pic0.png sce_sys/bg0.png
 
-      - name: Build with official OpenOrbis Docker toolchain
+      - name: Build with OpenOrbis Docker toolchain
         shell: bash
         run: |
           set -euo pipefail
-          docker run --rm \
+          docker run --rm --user root \
             -w /workspace \
             -v "${GITHUB_WORKSPACE}:/workspace" \
             openorbisofficial/toolchain:latest \
-            bash -lc 'make clean && make CXX=clang++-12 LD=clang++-12'
+            bash -lc 'set -euo pipefail
+              tar -xzf /workspace/SDL2.tar.gz -C "$OO_PS4_TOOLCHAIN"
+              echo "OpenOrbis SDK: $OO_PS4_TOOLCHAIN"
+              test -d "$OO_PS4_TOOLCHAIN/include/SDL2"
+              test -f "$OO_PS4_TOOLCHAIN/lib/libSDL2.a"
+              make clean
+              make CXX=clang++-12 LD=clang++-12'
 
       - name: Verify build outputs
         shell: bash
