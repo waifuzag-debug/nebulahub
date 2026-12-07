@@ -20,10 +20,32 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install host tools for generated assets
+      - name: Install host tools
         run: |
           sudo apt-get update
           sudo apt-get install -y curl imagemagick fonts-dejavu-core
+
+      - name: Install LLVM 18
+        uses: gentoo-root/install-llvm-action@abb6cec0ec431e834bc5e5090ea39a2d1d63a4c6
+        with:
+          version: 18
+
+      - name: Download official OpenOrbis v0.5.4 toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/OpenOrbisSDK"
+          curl -fL --retry 3 \
+            -o toolchain.tar.gz \
+            https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
+          test -s toolchain.tar.gz
+          tar -xzf toolchain.tar.gz \
+            --strip-components=2 \
+            -C "$GITHUB_WORKSPACE/OpenOrbisSDK"
+          echo "OO_PS4_TOOLCHAIN=$GITHUB_WORKSPACE/OpenOrbisSDK" >> "$GITHUB_ENV"
+          echo "$GITHUB_WORKSPACE/OpenOrbisSDK/bin/linux" >> "$GITHUB_PATH"
+          test -f "$GITHUB_WORKSPACE/OpenOrbisSDK/lib/crt1.o"
+          test -x "$GITHUB_WORKSPACE/OpenOrbisSDK/bin/linux/create-eboot"
 
       - name: Download official OpenOrbis SDL2 port
         shell: bash
@@ -33,10 +55,10 @@ jobs:
             -o SDL2.tar.gz \
             https://github.com/OpenOrbis/SDL-PS4/releases/download/v1.0/SDL2.tar.gz
           test -s SDL2.tar.gz
-          echo "SDL2 archive downloaded:"
-          ls -lh SDL2.tar.gz
-          tar -tzf SDL2.tar.gz > SDL2-contents.txt
-          sed -n '1,80p' SDL2-contents.txt
+          tar -xzf SDL2.tar.gz -C "$GITHUB_WORKSPACE/OpenOrbisSDK"
+          test -d "$GITHUB_WORKSPACE/OpenOrbisSDK/include/SDL2"
+          test -f "$GITHUB_WORKSPACE/OpenOrbisSDK/lib/libSDL2.a"
+          test -f "$GITHUB_WORKSPACE/OpenOrbisSDK/lib/libSDL2_image.a"
 
       - name: Generate application images
         shell: bash
@@ -58,32 +80,23 @@ jobs:
             sce_sys/pic0.png
           cp sce_sys/pic0.png sce_sys/bg0.png
 
-      - name: Build with OpenOrbis Docker toolchain
+      - name: Compile and create PS4 EBOOT
         shell: bash
         run: |
           set -euo pipefail
-          docker run --rm --user root \
-            -w /workspace \
-            -v "${GITHUB_WORKSPACE}:/workspace" \
-            openorbisofficial/toolchain:latest \
-            bash -lc 'set -euo pipefail
-              tar -xzf /workspace/SDL2.tar.gz -C "$OO_PS4_TOOLCHAIN"
-              echo "OpenOrbis SDK: $OO_PS4_TOOLCHAIN"
-              test -d "$OO_PS4_TOOLCHAIN/include/SDL2"
-              test -f "$OO_PS4_TOOLCHAIN/lib/libSDL2.a"
-              command -v clang++
-              clang++ --version
-              make clean
-              make'
+          clang++ --version
+          make clean
+          make
 
       - name: Verify build outputs
         shell: bash
         run: |
           set -euo pipefail
           test -s eboot.elf
+          test -s eboot.oelf
           test -s eboot.bin
-          file eboot.elf eboot.bin
-          ls -lh eboot.elf eboot.bin
+          file eboot.elf eboot.oelf eboot.bin
+          ls -lh eboot.elf eboot.oelf eboot.bin
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -92,4 +105,5 @@ jobs:
           if-no-files-found: error
           path: |
             eboot.elf
+            eboot.oelf
             eboot.bin
