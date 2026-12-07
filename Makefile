@@ -93,7 +93,7 @@ eboot.elf: stubs $(OBJS)
 >$(LD) $(LDFLAGS) $(OBJS) $(LIBS) -o $@
 
 eboot.bin: eboot.elf
->$(OO)/bin/linux/create-eboot \
+>$(OO)/bin/linux/create-fself \
 >    -in eboot.elf \
 >    --out eboot.oelf \
 >    --eboot eboot.bin \
