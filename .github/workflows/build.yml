@@ -119,8 +119,8 @@ jobs:
             echo "ERROR: PS4 EBOOT ELF contains a host dynamic interpreter (PT_INTERP)."
             exit 1
           fi
-          if ! readelf -h eboot.elf | grep -Eq "Entry point address: 0x[1-9a-fA-F][0-9a-fA-F]*"; then
-            echo "ERROR: ELF entry point is missing."
+          if ! readelf -h eboot.elf | awk '/Entry point address:/ { if ($NF ~ /^0x0*[1-9a-fA-F][0-9a-fA-F]*$/) found=1 } END { exit !found }'; then
+            echo "ERROR: ELF entry point is missing or zero."
             exit 1
           fi
           test "$(stat -c %s eboot.bin)" -gt 100000
