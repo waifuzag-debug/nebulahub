@@ -25,11 +25,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y curl imagemagick fonts-dejavu-core
 
-      - name: Install LLVM 18
-        uses: gentoo-root/install-llvm-action@abb6cec0ec431e834bc5e5090ea39a2d1d63a4c6
-        with:
-          version: 18
-
       - name: Download official OpenOrbis v0.5.4 toolchain
         shell: bash
         run: |
@@ -84,9 +79,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          clang++ --version
-          make clean
-          make
+          docker run --rm --user root \
+            -w /workspace \
+            -v "${GITHUB_WORKSPACE}:/workspace" \
+            openorbisofficial/toolchain:latest \
+            bash -lc 'set -euo pipefail
+              tar -xzf /workspace/toolchain.tar.gz --strip-components=2 -C "$OO_PS4_TOOLCHAIN"
+              tar -xzf /workspace/SDL2.tar.gz -C "$OO_PS4_TOOLCHAIN"
+              command -v clang++
+              clang++ --version
+              test -x "$OO_PS4_TOOLCHAIN/bin/linux/create-eboot"
+              make clean
+              make'
 
       - name: Verify build outputs
         shell: bash
