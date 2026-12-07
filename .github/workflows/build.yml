@@ -55,11 +55,15 @@ jobs:
             sce_sys/pic0.png
           cp sce_sys/pic0.png sce_sys/bg0.png
 
-      - name: Build with OpenOrbis toolchain
-        uses: OpenOrbis/toolchain-action@main
-        with:
-          version: latest
-          command: make clean && make
+      - name: Build with official OpenOrbis Docker toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -w /workspace \
+            -v "${GITHUB_WORKSPACE}:/workspace" \
+            openorbisofficial/toolchain:latest \
+            bash -lc 'make clean && make CXX=clang++-12 LD=clang++-12'
 
       - name: Verify build outputs
         shell: bash
