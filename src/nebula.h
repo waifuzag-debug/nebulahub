@@ -23,11 +23,11 @@
 #define PKG_INSTALL_DIR  "/data/pkg/"
 
 // UI palette  (0xRRGGBBAA)
-#define COL_BG           0x0A0A14FF   // deep navy
-#define COL_PANEL        0x12121EFF   // panel
-#define COL_PANEL_ALT    0x1A1A2EFF   // lighter panel
-#define COL_ACCENT       0x7B2FFFFF   // nebula purple
-#define COL_ACCENT2      0xFF5DB1FF   // pink
+#define COL_BG           0x0A0A14FF
+#define COL_PANEL        0x12121EFF
+#define COL_PANEL_ALT    0x1A1A2EFF
+#define COL_ACCENT       0x7B2FFFFF
+#define COL_ACCENT2      0xFF5DB1FF
 #define COL_TEXT         0xEEEEEEFF
 #define COL_SUBTEXT      0x888899FF
 #define COL_HIGHLIGHT    0xFFFFFFFF
@@ -36,7 +36,7 @@
 #define COL_SUCCESS      0x2BFFB1FF
 
 // Fonts (embedded in PKG sce_sys)
-#define FONT_REGULAR     "eambedded://assets/fonts/NotoSans-Regular.ttf"
+#define FONT_REGULAR     "embedded://assets/fonts/NotoSans-Regular.ttf"
 #define FONT_BOLD        "embedded://assets/fonts/NotoSans-Bold.ttf"
 
 // Content types
@@ -46,24 +46,29 @@ enum class InstallState {
     None, Queued, Downloading, Installing, Done, Error
 };
 
-// DualShock 4 button masks
-#define PAD_BUTTON_CROSS    0x0004
-#define PAD_BUTTON_CIRCLE   0x0002
-#define PAD_BUTTON_SQUARE   0x0080
-#define PAD_BUTTON_TRIANGLE 0x0010
-#define PAD_BUTTON_L1       0x0400
-#define PAD_BUTTON_R1       0x0800
+// DualShock 4 button masks (OpenOrbis SDK: orbis/_types/pad.h)
+#define PAD_BUTTON_L3       0x0002
+#define PAD_BUTTON_R3       0x0004
+#define PAD_BUTTON_OPTIONS  0x0008
+#define PAD_BUTTON_UP       0x0010
+#define PAD_BUTTON_RIGHT    0x0020
+#define PAD_BUTTON_DOWN     0x0040
+#define PAD_BUTTON_LEFT     0x0080
 #define PAD_BUTTON_L2       0x0100
 #define PAD_BUTTON_R2       0x0200
-#define PAD_BUTTON_UP       0x0010
-#define PAD_BUTTON_DOWN     0x0040
-#define PAD_BUTTON_LEFT     0x0020
-#define PAD_BUTTON_RIGHT    0x0080
-#define PAD_BUTTON_OPTIONS  0x0008
-#define PAD_BUTTON_DPAD_UP    0x0010
-#define PAD_BUTTON_DPAD_DOWN  0x0040
-#define PAD_BUTTON_DPAD_LEFT  0x0020
-#define PAD_BUTTON_DPAD_RIGHT 0x0080
+#define PAD_BUTTON_L1       0x0400
+#define PAD_BUTTON_R1       0x0800
+#define PAD_BUTTON_TRIANGLE 0x1000
+#define PAD_BUTTON_CIRCLE   0x2000
+#define PAD_BUTTON_CROSS    0x4000
+#define PAD_BUTTON_SQUARE   0x8000
+#define PAD_BUTTON_TOUCH_PAD 0x100000
+
+// Compatibility aliases used by the UI.
+#define PAD_BUTTON_DPAD_UP    PAD_BUTTON_UP
+#define PAD_BUTTON_DPAD_DOWN  PAD_BUTTON_DOWN
+#define PAD_BUTTON_DPAD_LEFT  PAD_BUTTON_LEFT
+#define PAD_BUTTON_DPAD_RIGHT PAD_BUTTON_RIGHT
 
 // Screen IDs
 enum class ScreenID {
