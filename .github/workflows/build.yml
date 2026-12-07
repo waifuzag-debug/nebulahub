@@ -37,14 +37,14 @@ jobs:
           tar -tzf toolchain.tar.gz > toolchain-contents.txt
           echo "Toolchain archive layout:"
           sed -n '1,25p' toolchain-contents.txt
-          grep -E 'lib/crt1[.]o|bin/linux/create-eboot' toolchain-contents.txt
+          grep -E 'lib/crt1[.]o|bin/linux/create-fself' toolchain-contents.txt
           tar -xzf toolchain.tar.gz --strip-components=2 -C "$GITHUB_WORKSPACE/OpenOrbisSDK"
           echo "OO_PS4_TOOLCHAIN=$GITHUB_WORKSPACE/OpenOrbisSDK" >> "$GITHUB_ENV"
           echo "$GITHUB_WORKSPACE/OpenOrbisSDK/bin/linux" >> "$GITHUB_PATH"
-          ls -l "$GITHUB_WORKSPACE/OpenOrbisSDK/lib/crt1.o" "$GITHUB_WORKSPACE/OpenOrbisSDK/bin/linux/create-eboot"
-          chmod +x "$GITHUB_WORKSPACE/OpenOrbisSDK/bin/linux/create-eboot"
+          ls -l "$GITHUB_WORKSPACE/OpenOrbisSDK/lib/crt1.o" "$GITHUB_WORKSPACE/OpenOrbisSDK/bin/linux/create-fself"
+          chmod +x "$GITHUB_WORKSPACE/OpenOrbisSDK/bin/linux/create-fself"
           test -f "$GITHUB_WORKSPACE/OpenOrbisSDK/lib/crt1.o"
-          test -x "$GITHUB_WORKSPACE/OpenOrbisSDK/bin/linux/create-eboot"
+          test -x "$GITHUB_WORKSPACE/OpenOrbisSDK/bin/linux/create-fself"
 
       - name: Download official OpenOrbis SDL2 port
         shell: bash
@@ -92,7 +92,7 @@ jobs:
               tar -xzf /workspace/SDL2.tar.gz -C "$OO_PS4_TOOLCHAIN"
               command -v clang++
               clang++ --version
-              test -x "$OO_PS4_TOOLCHAIN/bin/linux/create-eboot"
+              test -x "$OO_PS4_TOOLCHAIN/bin/linux/create-fself"
               make clean
               make'
 
