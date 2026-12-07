@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    name: Compile for PS4 (OpenOrbis)
+    name: Compile and package for PS4 (OpenOrbis)
     runs-on: ubuntu-22.04
 
     steps:
@@ -23,7 +23,7 @@ jobs:
       - name: Install host tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y curl imagemagick fonts-dejavu-core
+          sudo apt-get install -y curl imagemagick fonts-dejavu-core unzip file
 
       - name: Download official OpenOrbis v0.5.4 toolchain
         shell: bash
@@ -64,11 +64,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p sce_sys
-          convert -size 228x128 gradient:'#0D0D1A-#1A0A30' \
-            -font DejaVu-Sans-Bold -pointsize 18 \
-            -fill '#9B4FFF' -annotate +14+42 'NEBULA HUB' \
-            -fill '#AAAACC' -pointsize 13 \
-            -annotate +14+62 'Avatar & Theme Library' \
+          convert -size 512x512 gradient:'#0D0D1A-#1A0A30' \
+            -font DejaVu-Sans-Bold -pointsize 44 \
+            -fill '#9B4FFF' -gravity Center -annotate +0-24 'NEBULA' \
+            -fill '#AAAACC' -pointsize 28 -annotate +0+42 'HUB' \
             sce_sys/icon0.png
           convert -size 1920x1080 gradient:'#07071A-#0A0A20' \
             -font DejaVu-Sans-Bold -pointsize 96 \
@@ -78,6 +77,7 @@ jobs:
             -annotate +0+20 'The Ultimate PS4 Customization Library' \
             sce_sys/pic0.png
           cp sce_sys/pic0.png sce_sys/bg0.png
+          identify sce_sys/icon0.png sce_sys/pic0.png sce_sys/bg0.png
 
       - name: Compile and create PS4 EBOOT
         shell: bash
@@ -96,7 +96,7 @@ jobs:
               make clean
               make'
 
-      - name: Verify build outputs
+      - name: Verify EBOOT outputs
         shell: bash
         run: |
           set -euo pipefail
@@ -106,7 +106,97 @@ jobs:
           file eboot.elf eboot.oelf eboot.bin
           ls -lh eboot.elf eboot.oelf eboot.bin
 
-      - name: Upload build artifacts
+      - name: Install packaging runtimes
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 6.0.x
+
+      - name: Install Go for create-gp4
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.x'
+
+      - name: Download GP4 and PKG tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/OpenOrbis/create-gp4.git "$RUNNER_TEMP/create-gp4"
+          (
+            cd "$RUNNER_TEMP/create-gp4"
+            GO111MODULE=off go build -o "$RUNNER_TEMP/create-gp4-bin" ./cmd/create-gp4
+          )
+          test -x "$RUNNER_TEMP/create-gp4-bin"
+
+          mkdir -p "$RUNNER_TEMP/pkgtool"
+          curl -fL --retry 3 \
+            -o "$RUNNER_TEMP/pkgtool.zip" \
+            https://github.com/maxton/LibOrbisPkg/releases/download/v0.2/PkgTool.Core-linux-x64-0.2.231.zip
+          unzip -q -o "$RUNNER_TEMP/pkgtool.zip" -d "$RUNNER_TEMP/pkgtool"
+          PKGTOOL="$(find "$RUNNER_TEMP/pkgtool" -type f -name PkgTool.Core -print -quit)"
+          test -n "$PKGTOOL"
+          chmod +x "$PKGTOOL"
+          echo "PKGTOOL=$PKGTOOL" >> "$GITHUB_ENV"
+          echo "DOTNET_ROLL_FORWARD=Major" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/create-gp4-bin" -h
+          "$PKGTOOL" 2>&1 | head -40 || true
+
+      - name: Generate param.sfo and GP4 project
+        shell: bash
+        env:
+          CONTENT_ID: IV0000-NEBU00001_00-NEBULAHUB0000001
+        run: |
+          set -euo pipefail
+          mkdir -p sce_sys
+          rm -f sce_sys/param.sfo
+          "$PKGTOOL" sfo_new sce_sys/param.sfo
+
+          "$PKGTOOL" sfo_setentry --type Utf8 --maxsize 128 --value "NEBULA HUB" sce_sys/param.sfo TITLE
+          "$PKGTOOL" sfo_setentry --type Utf8 --maxsize 12 --value "NEBU00001" sce_sys/param.sfo TITLE_ID
+          "$PKGTOOL" sfo_setentry --type Utf8 --maxsize 8 --value "01.00" sce_sys/param.sfo APP_VER
+          "$PKGTOOL" sfo_setentry --type Utf8 --maxsize 4 --value "gd" sce_sys/param.sfo CATEGORY
+          "$PKGTOOL" sfo_setentry --type Utf8 --maxsize 48 --value "$CONTENT_ID" sce_sys/param.sfo CONTENT_ID
+          "$PKGTOOL" sfo_setentry --type Integer --maxsize 4 --value "84213761" sce_sys/param.sfo SYSTEM_VER
+          "$PKGTOOL" sfo_setentry --type Integer --maxsize 4 --value "84213761" sce_sys/param.sfo SDK_VER
+          "$PKGTOOL" sfo_setentry --type Integer --maxsize 4 --value "0" sce_sys/param.sfo ATTRIBUTE
+          "$PKGTOOL" sfo_setentry --type Integer --maxsize 4 --value "0" sce_sys/param.sfo DOWNLOAD_CONTENT
+
+          test -s sce_sys/param.sfo
+          "$PKGTOOL" sfo_listentries sce_sys/param.sfo
+          "$RUNNER_TEMP/create-gp4-bin" \
+            -out pkg.gp4 \
+            -content-id="$CONTENT_ID" \
+            -files="eboot.bin sce_sys/param.sfo sce_sys/icon0.png sce_sys/pic0.png sce_sys/bg0.png"
+          test -s pkg.gp4
+          echo "Generated GP4 project:"
+          sed -n '1,100p' pkg.gp4
+
+      - name: Build and validate installable PS4 PKG
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$PKGTOOL" pkg_build pkg.gp4 .
+          mapfile -t packages < <(find . -maxdepth 1 -type f -name '*.pkg' ! -name 'nebulahub.pkg' -print)
+          if [ "${#packages[@]}" -ne 1 ]; then
+            echo "Expected exactly one generated PKG, found ${#packages[@]}"
+            find . -maxdepth 1 -type f -name '*.pkg' -ls
+            exit 1
+          fi
+          cp "${packages[0]}" nebulahub.pkg
+          test -s nebulahub.pkg
+          "$PKGTOOL" pkg_validate --verbose nebulahub.pkg
+          "$PKGTOOL" pkg_listentries nebulahub.pkg
+          file nebulahub.pkg
+          ls -lh nebulahub.pkg
+
+      - name: Upload PS4 installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: nebulahub-pkg
+          if-no-files-found: error
+          retention-days: 30
+          path: nebulahub.pkg
+
+      - name: Upload diagnostic build outputs
         uses: actions/upload-artifact@v4
         with:
           name: nebulahub-ps4-build
@@ -115,3 +205,5 @@ jobs:
             eboot.elf
             eboot.oelf
             eboot.bin
+            pkg.gp4
+            sce_sys/param.sfo
